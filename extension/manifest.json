@@ -1,0 +1,17 @@
+{
+  "manifest_version": 3,
+  "name": "ShadowNet Connect",
+  "version": "0.5.2",
+  "description": "Send a selected ChatGPT image to an armed Foundry Media Studio.",
+  "permissions": [
+    "contextMenus",
+    "activeTab",
+    "scripting"
+  ],
+  "host_permissions": [
+    "https://*.forge-vtt.com/*"
+  ],
+  "background": {
+    "service_worker": "background.js"
+  }
+}
