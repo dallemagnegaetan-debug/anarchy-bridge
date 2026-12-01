@@ -1,0 +1,21 @@
+{
+  "id": "anarchy-bridge",
+  "title": "Anarchy Bridge",
+  "description": "Read-only Foundry bridge",
+  "version": "0.1.0",
+  "compatibility": {
+    "minimum": "14",
+    "verified": "14"
+  },
+  "esmodules": [
+    "bridge.js"
+  ],
+  "authors": [
+    {
+      "name": "Anarchy Command"
+    }
+  ],
+  "url": "https://github.com/dallemagnegaetan-debug/anarchy-bridge",
+  "manifest": "https://raw.githubusercontent.com/dallemagnegaetan-debug/anarchy-bridge/main/module.json",
+  "download": "https://github.com/dallemagnegaetan-debug/anarchy-bridge/archive/refs/heads/main.zip"
+}
