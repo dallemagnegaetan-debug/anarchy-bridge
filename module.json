@@ -2,7 +2,7 @@
   "id": "anarchy-bridge",
   "title": "Anarchy Bridge",
   "description": "Approved Foundry journal and media bridge",
-  "version": "0.6.3",
+  "version": "0.6.4",
   "compatibility": {
     "minimum": "14",
     "verified": "14"
