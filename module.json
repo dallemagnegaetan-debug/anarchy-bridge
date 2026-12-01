@@ -2,7 +2,7 @@
   "id": "anarchy-bridge",
   "title": "Anarchy Bridge",
   "description": "Read-only Foundry bridge",
-  "version": "0.3.0",
+  "version": "0.3.1",
   "compatibility": {
     "minimum": "14",
     "verified": "14"
