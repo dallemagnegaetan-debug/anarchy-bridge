@@ -230,8 +230,12 @@ function nativeCheck(input){
  return input.map((row,i)=>{
   if(!row||!Object.hasOwn(nativeKinds,row.kind)||!row.data||typeof row.data!=='object'||Array.isArray(row.data))throw Error('Document invalide : '+(i+1));
   const kind=row.kind,d=structuredClone(row.data),C=CONFIG[kind].documentClass;
+  // Imported document IDs are never reused; preserve system-level IDs.
+  delete d._id;
+  if(kind==='Actor'&&Array.isArray(d.items))for(const item of d.items){if(item&&typeof item==='object')delete item._id;}
+
   const allowed=kind==='Actor'?['name','type','system','img','items']:kind==='Item'?['name','type','system','img']:['name','width','height','background'];
-  for(const k of Object.keys(d))if(!allowed.includes(k))throw Error('Champ interdit : '+k);
+  for(const k of Object.keys(d))if(!allowed.includes(k))throw Error('v0.9.6 — champ document interdit : '+k);
   if(typeof d.name!=='string'||!d.name.trim()||d.name.length>150)throw Error('Nom invalide');
   d.name=d.name.trim();
   const key=kind+':'+d.name.toLowerCase();
@@ -241,7 +245,7 @@ function nativeCheck(input){
   if(kind!=='Scene'&&(!d.type||!types.includes(d.type)))throw Error('Type natif invalide : '+d.type);
   function safe(o,depth=0){if(depth>30)throw Error('Structure trop profonde');if(o&&typeof o==='object')for(const [k,v] of Object.entries(o)){if(['__proto__','constructor','prototype'].includes(k))throw Error('Champ réservé : '+k);safe(v,depth+1);}}
   safe(d);
-  if(d.items){if(!Array.isArray(d.items)||d.items.length>100)throw Error('Objets intégrés invalides');for(const item of d.items){for(const k of Object.keys(item))if(!['name','type','system','img'].includes(k))throw Error('Champ objet interdit : '+k);if(!nativeTypes('Item').includes(item.type)||typeof item.name!=='string'||!item.name.trim())throw Error('Objet intégré invalide');new CONFIG.Item.documentClass(item,{strict:true});}}
+  if(d.items){if(!Array.isArray(d.items)||d.items.length>100)throw Error('Objets intégrés invalides');for(const item of d.items){for(const k of Object.keys(item))if(!['name','type','system','img'].includes(k))throw Error('v0.9.6 — champ objet intégré interdit : '+k);if(!nativeTypes('Item').includes(item.type)||typeof item.name!=='string'||!item.name.trim())throw Error('Objet intégré invalide');new CONFIG.Item.documentClass(item,{strict:true});}}
   const doc=new C(d,{strict:true});doc.validate({strict:true});
   if(doc.invalid)throw Error('Validation native échouée : '+d.name);
   return {kind,data:d};
@@ -330,7 +334,7 @@ async function commandCenter(email){
  try{
  const actions=[['editorial','Studio éditorial','Créer et modifier les articles',editorial],['publishing','Direct Publishing','Composer et publier les brouillons',publishingDashboard],['ai','AI Publishing','Importer un dossier JSON',aiPublishing],['library','Bibliothèque','Consulter les médias',library],['studio','Media Studio','Importer les illustrations',studio],['multimedia','Multimedia Studio','Audio et vidéo',multimedia],['cinematic','Régie des communications','Appels aux joueurs',cinematic],['audio','Anarchy Audio Studio','Générer voix et effets ElevenLabs',audioStudio]];
  const tile=([id,title,desc])=>'<button type="button" data-center="'+id+'" style="display:flex;flex-direction:column;align-items:flex-start;padding:12px;min-height:70px;text-align:left"><strong>'+esc(title)+'</strong><small>'+esc(desc)+'</small></button>';
- const content='<p><strong>ANARCHY COMMAND CENTER // SHADOWNET</strong></p><p>Passerelle : '+(token?'Connectée':'Déconnectée')+(busy?' — traitement en cours':'')+' | Code v0.9.5</p><hr><h3>Production éditoriale</h3><div style="display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px">'+actions.slice(0,5).map(tile).join('')+'</div><h3>Immersion et communications</h3><div style="display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px">'+actions.slice(5).map(tile).join('')+'</div><h3>Création native</h3><div style="display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px">'+tile(['actor','Actor Studio','Créer et importer les personnages'])+'</div><h3>Administration</h3><div style="display:flex;flex-wrap:wrap;gap:8px"><button type="button" data-center="connect">Connexion</button><button type="button" data-center="disconnect">Déconnexion</button><button type="button" data-center="diagnostic">Diagnostic Studio</button><button type="button" data-center="native">Native Data Engine</button><button type="button" data-center="settings">Paramètres</button></div><input type="hidden" name="centerAction" value="">';
+ const content='<p><strong>ANARCHY COMMAND CENTER // SHADOWNET</strong></p><p>Passerelle : '+(token?'Connectée':'Déconnectée')+(busy?' — traitement en cours':'')+' | Code v0.9.6</p><hr><h3>Production éditoriale</h3><div style="display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px">'+actions.slice(0,5).map(tile).join('')+'</div><h3>Immersion et communications</h3><div style="display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px">'+actions.slice(5).map(tile).join('')+'</div><h3>Création native</h3><div style="display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px">'+tile(['actor','Actor Studio','Créer et importer les personnages'])+'</div><h3>Administration</h3><div style="display:flex;flex-wrap:wrap;gap:8px"><button type="button" data-center="connect">Connexion</button><button type="button" data-center="disconnect">Déconnexion</button><button type="button" data-center="diagnostic">Diagnostic Studio</button><button type="button" data-center="native">Native Data Engine</button><button type="button" data-center="settings">Paramètres</button></div><input type="hidden" name="centerAction" value="">';
  const choice=await foundry.applications.api.DialogV2.prompt({window:{title:'Anarchy Command Center'},position:{width:Math.min(780,window.innerWidth-40)},content,ok:{label:'Fermer',callback:(e,b)=>b.form.elements.centerAction.value},render:(event,dialog)=>{const root=dialog.element;for(const btn of root.querySelectorAll('[data-center]'))btn.addEventListener('click',()=>{const form=btn.closest('form');if(!form)return;form.elements.centerAction.value=btn.dataset.center;const submit=form.querySelector('button[type="submit"]');if(submit)submit.click();else form.requestSubmit();});},rejectClose:false});
  if(!choice)return;
  const action=actions.find(a=>a[0]===choice);
@@ -344,6 +348,6 @@ async function commandCenter(email){
  }catch(e){ui.notifications.error('Command Center : '+e.message);}finally{centerBusy=false;}
 }
 
-Hooks.once('ready',()=>{if(!game.user.isGM)return;game.anarchyBridge={start,stop,studio,library,editorial,aiPublishing,publishingDashboard,multimedia,cinematic,audioStudio,diagnosticStudio,nativeEngine,actorStudio,commandCenter,status:()=>Boolean(token),diagnostic:()=>({version:'0.9.5',connected:Boolean(token),busy,failures,lastError,pendingReport:Boolean(pendingReport)})};console.info('Anarchy Bridge prêt. Macro: game.anarchyBridge.start()');});
+Hooks.once('ready',()=>{if(!game.user.isGM)return;game.anarchyBridge={start,stop,studio,library,editorial,aiPublishing,publishingDashboard,multimedia,cinematic,audioStudio,diagnosticStudio,nativeEngine,actorStudio,commandCenter,status:()=>Boolean(token),diagnostic:()=>({version:'0.9.6',connected:Boolean(token),busy,failures,lastError,pendingReport:Boolean(pendingReport)})};console.info('Anarchy Bridge prêt. Macro: game.anarchyBridge.start()');});
 
 Hooks.once('init',()=>{for(const [key,name] of [['url','URL Supabase'],['key','Clé publique Supabase']])game.settings.register('anarchy-bridge',key,{name,scope:'world',config:true,type:String,default:'',restricted:true});});
