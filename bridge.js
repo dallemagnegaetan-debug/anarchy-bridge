@@ -171,6 +171,48 @@ async function audioStudio(){
  }catch(e){ui.notifications.error('Audio Studio : '+e.message);}finally{if(url)URL.revokeObjectURL(url);audioStudioBusy=false;}
 }
 
+
+let diagnosticStudioBusy=false;
+async function diagnosticStudio(){
+ if(!game.user.isGM||diagnosticStudioBusy)return;
+ diagnosticStudioBusy=true;
+ try{
+ const errors=[];
+ const shape=(v,depth=0)=>{
+  if(v===null)return 'null';
+  if(depth>=12)return Array.isArray(v)?'array':'object';
+  if(Array.isArray(v))return {type:'array',examples:v.slice(0,3).map(x=>shape(x,depth+1))};
+  if(typeof v==='object')return Object.fromEntries(Object.entries(v).slice(0,250).map(([k,x])=>[k,shape(x,depth+1)]));
+  return typeof v;
+ };
+ const describe=d=>{const o=d.toObject();return {type:d.type||null,fields:shape(o),system:shape(o.system||{}),embeddedItems:(o.items||[]).slice(0,40).map(i=>({type:i.type,system:shape(i.system||{})}))};};
+ const groups={};
+ for(const [kind,collection] of [['Actor',game.actors],['Item',game.items],['Scene',game.scenes]]){
+  const samples={};
+  for(const d of collection||[]){const t=d.type||'default';if(!samples[t])try{samples[t]=describe(d);}catch(e){errors.push(kind+' : lecture impossible');}}
+  const types=Array.from(game.system.documentTypes?.[kind]||[]);
+  const models=CONFIG[kind]?.dataModels||{};
+  const defaults={};
+  for(const [t,Model] of Object.entries(models))try{defaults[t]=shape(new Model().toObject());}catch(e){errors.push(kind+' / '+t+' : modèle par défaut indisponible');}
+  groups[kind]={count:collection?.size??0,types,modelTypes:Object.keys(models),defaults,samples};
+ }
+ const packs=[];
+ for(const p of game.packs){if(!['Actor','Item','Scene'].includes(p.documentName))continue;
+  const entry={id:p.collection,documentName:p.documentName,locked:p.locked,types:{},samples:{}};
+  try{const index=await p.getIndex({fields:['type']});entry.count=index.size;
+   for(const i of index){const t=i.type||'default';entry.types[t]=(entry.types[t]||0)+1;if(!Object.hasOwn(entry.samples,t)){entry.samples[t]=null;try{const d=await p.getDocument(i._id);if(d)entry.samples[t]=describe(d);}catch(e){errors.push(p.collection+' / '+t+' : lecture impossible');}}}
+  }catch(e){errors.push(p.collection+' : index indisponible');}
+  packs.push(entry);
+ }
+ let storage={source:null,readable:false,writeTest:'not performed'};
+ try{storage.source=await studioSource();await picker().browse(storage.source,'');storage.readable=true;}catch(e){errors.push('Stockage : lecture indisponible');}
+ const report={schemaVersion:1,generatedAt:new Date().toISOString(),versions:{bridge:game.modules.get('anarchy-bridge')?.version,foundry:game.version,system:game.system.id,systemVersion:game.system.version},bridge:{connected:Boolean(token),busy,failures,pendingReport:Boolean(pendingReport)},permissions:{isGM:game.user.isGM},storage,groups,packs,errors,notes:['Read-only; no write or network authentication test.','Field shapes only; no document names, text, credentials or scalar values.']};
+ const json=JSON.stringify(report,null,2);
+ const choice=await foundry.applications.api.DialogV2.prompt({window:{title:'Anarchy Bridge — Diagnostic Studio'},position:{width:Math.min(850,window.innerWidth-40)},content:'<p><strong>Diagnostic en lecture seule</strong> — '+packs.length+' compendiums inspectés, '+errors.length+' avertissements.</p><p>Le rapport contient les structures des données, pas les valeurs des fiches. Vérifiez-le avant partage.</p><textarea readonly rows="18" style="width:100%;font-family:monospace">'+esc(json)+'</textarea>',ok:{label:'Exporter JSON',callback:()=>true},rejectClose:false});
+ if(choice){const url=URL.createObjectURL(new Blob([json],{type:'application/json'}));const a=document.createElement('a');a.href=url;a.download='anarchy-bridge-diagnostic.json';a.click();setTimeout(()=>URL.revokeObjectURL(url),1000);}
+ }catch(e){ui.notifications.error('Diagnostic Studio : '+e.message);}finally{diagnosticStudioBusy=false;}
+}
+
 let centerBusy=false;
 async function commandCenter(email){
  if(!game.user.isGM||centerBusy)return;
@@ -178,7 +220,7 @@ async function commandCenter(email){
  try{
  const actions=[['editorial','Studio éditorial','Créer et modifier les articles',editorial],['publishing','Direct Publishing','Composer et publier les brouillons',publishingDashboard],['ai','AI Publishing','Importer un dossier JSON',aiPublishing],['library','Bibliothèque','Consulter les médias',library],['studio','Media Studio','Importer les illustrations',studio],['multimedia','Multimedia Studio','Audio et vidéo',multimedia],['cinematic','Régie des communications','Appels aux joueurs',cinematic],['audio','Anarchy Audio Studio','Générer voix et effets ElevenLabs',audioStudio]];
  const tile=([id,title,desc])=>'<button type="button" data-center="'+id+'" style="display:flex;flex-direction:column;align-items:flex-start;padding:12px;min-height:70px;text-align:left"><strong>'+esc(title)+'</strong><small>'+esc(desc)+'</small></button>';
- const content='<p><strong>ANARCHY COMMAND CENTER // SHADOWNET</strong></p><p>Passerelle : '+(token?'Connectée':'Déconnectée')+(busy?' — traitement en cours':'')+' | Code v0.9.0</p><hr><h3>Production éditoriale</h3><div style="display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px">'+actions.slice(0,5).map(tile).join('')+'</div><h3>Immersion et communications</h3><div style="display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px">'+actions.slice(5).map(tile).join('')+'</div><h3>Administration</h3><div style="display:flex;flex-wrap:wrap;gap:8px"><button type="button" data-center="connect">Connexion</button><button type="button" data-center="disconnect">Déconnexion</button><button type="button" data-center="diagnostic">Diagnostic</button><button type="button" data-center="settings">Paramètres</button></div><input type="hidden" name="centerAction" value="">';
+ const content='<p><strong>ANARCHY COMMAND CENTER // SHADOWNET</strong></p><p>Passerelle : '+(token?'Connectée':'Déconnectée')+(busy?' — traitement en cours':'')+' | Code v0.9.1</p><hr><h3>Production éditoriale</h3><div style="display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px">'+actions.slice(0,5).map(tile).join('')+'</div><h3>Immersion et communications</h3><div style="display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px">'+actions.slice(5).map(tile).join('')+'</div><h3>Administration</h3><div style="display:flex;flex-wrap:wrap;gap:8px"><button type="button" data-center="connect">Connexion</button><button type="button" data-center="disconnect">Déconnexion</button><button type="button" data-center="diagnostic">Diagnostic Studio</button><button type="button" data-center="settings">Paramètres</button></div><input type="hidden" name="centerAction" value="">';
  const choice=await foundry.applications.api.DialogV2.prompt({window:{title:'Anarchy Command Center'},position:{width:Math.min(780,window.innerWidth-40)},content,ok:{label:'Fermer',callback:(e,b)=>b.form.elements.centerAction.value},render:(event,dialog)=>{const root=dialog.element;for(const btn of root.querySelectorAll('[data-center]'))btn.addEventListener('click',()=>{const form=btn.closest('form');if(!form)return;form.elements.centerAction.value=btn.dataset.center;const submit=form.querySelector('button[type="submit"]');if(submit)submit.click();else form.requestSubmit();});},rejectClose:false});
  if(!choice)return;
  const action=actions.find(a=>a[0]===choice);
@@ -186,10 +228,10 @@ async function commandCenter(email){
  if(choice==='connect'){await start(email);return;}
  if(choice==='disconnect'){if(busy){ui.notifications.warn('Attendre la fin du traitement');return;}stop();ui.notifications.info('Anarchy Bridge déconnecté');return;}
  if(choice==='settings'){new foundry.applications.settings.SettingsConfig().render(true);return;}
- if(choice==='diagnostic'){const d=game.anarchyBridge.diagnostic();await foundry.applications.api.DialogV2.prompt({window:{title:'Anarchy Bridge — Diagnostic'},content:'<p>Version installée : '+esc(game.modules.get('anarchy-bridge')?.version||'Inconnue')+'</p><pre style="white-space:pre-wrap">'+esc(JSON.stringify(d,null,2))+'</pre>',ok:{label:'Fermer'},rejectClose:false});}
+ if(choice==='diagnostic'){await diagnosticStudio();return;}
  }catch(e){ui.notifications.error('Command Center : '+e.message);}finally{centerBusy=false;}
 }
 
-Hooks.once('ready',()=>{if(!game.user.isGM)return;game.anarchyBridge={start,stop,studio,library,editorial,aiPublishing,publishingDashboard,multimedia,cinematic,audioStudio,commandCenter,status:()=>Boolean(token),diagnostic:()=>({version:'0.9.0',connected:Boolean(token),busy,failures,lastError,pendingReport:Boolean(pendingReport)})};console.info('Anarchy Bridge prêt. Macro: game.anarchyBridge.start()');});
+Hooks.once('ready',()=>{if(!game.user.isGM)return;game.anarchyBridge={start,stop,studio,library,editorial,aiPublishing,publishingDashboard,multimedia,cinematic,audioStudio,diagnosticStudio,commandCenter,status:()=>Boolean(token),diagnostic:()=>({version:'0.9.1',connected:Boolean(token),busy,failures,lastError,pendingReport:Boolean(pendingReport)})};console.info('Anarchy Bridge prêt. Macro: game.anarchyBridge.start()');});
 
 Hooks.once('init',()=>{for(const [key,name] of [['url','URL Supabase'],['key','Clé publique Supabase']])game.settings.register('anarchy-bridge',key,{name,scope:'world',config:true,type:String,default:'',restricted:true});});
