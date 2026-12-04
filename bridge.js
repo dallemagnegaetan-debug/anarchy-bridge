@@ -190,7 +190,7 @@ async function diagnosticStudio(){
  for(const [kind,collection] of [['Actor',game.actors],['Item',game.items],['Scene',game.scenes]]){
   const samples={};
   for(const d of collection||[]){const t=d.type||'default';if(!samples[t])try{samples[t]=describe(d);}catch(e){errors.push(kind+' : lecture impossible');}}
-  const types=Array.from(game.system.documentTypes?.[kind]||[]);
+  const types=nativeTypes(kind);
   const models=CONFIG[kind]?.dataModels||{};
   const defaults={};
   for(const [t,Model] of Object.entries(models))try{defaults[t]=shape(new Model().toObject());}catch(e){errors.push(kind+' / '+t+' : modèle par défaut indisponible');}
@@ -214,6 +214,12 @@ async function diagnosticStudio(){
 }
 
 
+function nativeTypes(kind){
+ const collect=v=>Array.isArray(v)?v.filter(x=>typeof x==='string'):v&&typeof v==='object'?Object.keys(v):[];
+ const types=[...collect(game.documentTypes?.[kind]),...collect(game.system.documentTypes?.[kind]),...Object.keys(CONFIG[kind]?.dataModels||{}),...Object.keys(game.system.template?.[kind]||{}).filter(x=>x!=='types'&&x!=='templates'),...collect(game.system.template?.[kind]?.types)];
+ return [...new Set(types)].filter(t=>t&&t!=='base');
+}
+
 let nativeBusy=false;
 let nativeLast=[];
 const nativeKinds={Actor:'actors',Item:'items',Scene:'scenes'};
@@ -231,11 +237,11 @@ function nativeCheck(input){
   const key=kind+':'+d.name.toLowerCase();
   if(seen.has(key)||game[nativeKinds[kind]].some(x=>x.name.toLowerCase()===d.name.toLowerCase()))throw Error('Doublon : '+d.name);
   seen.add(key);
-  const types=game.system.documentTypes?.[kind]||[];
+  const types=nativeTypes(kind);
   if(kind!=='Scene'&&(!d.type||!types.includes(d.type)))throw Error('Type natif invalide : '+d.type);
   function safe(o,depth=0){if(depth>30)throw Error('Structure trop profonde');if(o&&typeof o==='object')for(const [k,v] of Object.entries(o)){if(['__proto__','constructor','prototype','_id','flags','ownership','folder','sort','_stats'].includes(k))throw Error('Champ réservé : '+k);safe(v,depth+1);}}
   safe(d);
-  if(d.items){if(!Array.isArray(d.items)||d.items.length>100)throw Error('Objets intégrés invalides');for(const item of d.items){for(const k of Object.keys(item))if(!['name','type','system','img'].includes(k))throw Error('Champ objet interdit : '+k);if(!game.system.documentTypes.Item.includes(item.type)||typeof item.name!=='string'||!item.name.trim())throw Error('Objet intégré invalide');new CONFIG.Item.documentClass(item,{strict:true});}}
+  if(d.items){if(!Array.isArray(d.items)||d.items.length>100)throw Error('Objets intégrés invalides');for(const item of d.items){for(const k of Object.keys(item))if(!['name','type','system','img'].includes(k))throw Error('Champ objet interdit : '+k);if(!nativeTypes('Item').includes(item.type)||typeof item.name!=='string'||!item.name.trim())throw Error('Objet intégré invalide');new CONFIG.Item.documentClass(item,{strict:true});}}
   const doc=new C(d,{strict:true});doc.validate({strict:true});
   if(doc.invalid)throw Error('Validation native échouée : '+d.name);
   return {kind,data:d};
@@ -260,7 +266,7 @@ async function nativeEngine(actorRows=null){
  let rows;
  if(actorRows){rows=actorRows;}else if(mode==='test'){
  const suffix=foundry.utils.randomID();
- rows=['Actor','Item','Scene'].map(kind=>({kind,data:{name:'AB TEST '+kind+' '+suffix,...(kind==='Scene'?{width:1000,height:1000}:{type:game.system.documentTypes[kind][0]})}}));
+ rows=['Actor','Item','Scene'].map(kind=>({kind,data:{name:'AB TEST '+kind+' '+suffix,...(kind==='Scene'?{width:1000,height:1000}:{type:nativeTypes(kind)[0]})}}));
  }else{
  const raw=await prompt('Import JSON','<p>Format : tableau de {kind, data}. Types Actor, Item, Scene.</p><textarea name="json" rows="16" style="width:100%" placeholder="[]"></textarea>','Valider',(e,b)=>b.form.elements.json.value);
  if(!raw)return;if(raw.length>1000000)throw Error('JSON trop volumineux');rows=JSON.parse(raw);
@@ -286,7 +292,7 @@ async function actorStudio(){
  const D=foundry.applications.api.DialogV2;
  const prompt=(title,content,label,callback)=>D.prompt({window:{title},position:{width:Math.min(850,window.innerWidth-40)},content,ok:{label,callback},rejectClose:false});
  try{
- const types=Array.from(game.system.documentTypes?.Actor||[]);
+ const types=nativeTypes('Actor');
  if(!types.length)throw Error('Types Actor indisponibles');
  const options=types.map(t=>'<option value="'+esc(t)+'">'+esc(game.i18n.localize(CONFIG.Actor.typeLabels?.[t]||t))+' ('+esc(t)+')</option>').join('');
  const mode=await prompt('Actor Studio','<p>Créer un personnage natif ou importer un lot JSON. Les fiches existantes restent intactes.</p><select name="mode"><option value="form">Créer une fiche</option><option value="json">Importer des acteurs JSON</option><option value="template">Exporter un modèle natif</option></select><p>Type de fiche : <select name="type">'+options+'</select></p>','Continuer',(e,b)=>({mode:b.form.elements.mode.value,type:b.form.elements.type.value}));
@@ -324,7 +330,7 @@ async function commandCenter(email){
  try{
  const actions=[['editorial','Studio éditorial','Créer et modifier les articles',editorial],['publishing','Direct Publishing','Composer et publier les brouillons',publishingDashboard],['ai','AI Publishing','Importer un dossier JSON',aiPublishing],['library','Bibliothèque','Consulter les médias',library],['studio','Media Studio','Importer les illustrations',studio],['multimedia','Multimedia Studio','Audio et vidéo',multimedia],['cinematic','Régie des communications','Appels aux joueurs',cinematic],['audio','Anarchy Audio Studio','Générer voix et effets ElevenLabs',audioStudio]];
  const tile=([id,title,desc])=>'<button type="button" data-center="'+id+'" style="display:flex;flex-direction:column;align-items:flex-start;padding:12px;min-height:70px;text-align:left"><strong>'+esc(title)+'</strong><small>'+esc(desc)+'</small></button>';
- const content='<p><strong>ANARCHY COMMAND CENTER // SHADOWNET</strong></p><p>Passerelle : '+(token?'Connectée':'Déconnectée')+(busy?' — traitement en cours':'')+' | Code v0.9.3</p><hr><h3>Production éditoriale</h3><div style="display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px">'+actions.slice(0,5).map(tile).join('')+'</div><h3>Immersion et communications</h3><div style="display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px">'+actions.slice(5).map(tile).join('')+'</div><h3>Création native</h3><div style="display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px">'+tile(['actor','Actor Studio','Créer et importer les personnages'])+'</div><h3>Administration</h3><div style="display:flex;flex-wrap:wrap;gap:8px"><button type="button" data-center="connect">Connexion</button><button type="button" data-center="disconnect">Déconnexion</button><button type="button" data-center="diagnostic">Diagnostic Studio</button><button type="button" data-center="native">Native Data Engine</button><button type="button" data-center="settings">Paramètres</button></div><input type="hidden" name="centerAction" value="">';
+ const content='<p><strong>ANARCHY COMMAND CENTER // SHADOWNET</strong></p><p>Passerelle : '+(token?'Connectée':'Déconnectée')+(busy?' — traitement en cours':'')+' | Code v0.9.3.1</p><hr><h3>Production éditoriale</h3><div style="display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px">'+actions.slice(0,5).map(tile).join('')+'</div><h3>Immersion et communications</h3><div style="display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px">'+actions.slice(5).map(tile).join('')+'</div><h3>Création native</h3><div style="display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px">'+tile(['actor','Actor Studio','Créer et importer les personnages'])+'</div><h3>Administration</h3><div style="display:flex;flex-wrap:wrap;gap:8px"><button type="button" data-center="connect">Connexion</button><button type="button" data-center="disconnect">Déconnexion</button><button type="button" data-center="diagnostic">Diagnostic Studio</button><button type="button" data-center="native">Native Data Engine</button><button type="button" data-center="settings">Paramètres</button></div><input type="hidden" name="centerAction" value="">';
  const choice=await foundry.applications.api.DialogV2.prompt({window:{title:'Anarchy Command Center'},position:{width:Math.min(780,window.innerWidth-40)},content,ok:{label:'Fermer',callback:(e,b)=>b.form.elements.centerAction.value},render:(event,dialog)=>{const root=dialog.element;for(const btn of root.querySelectorAll('[data-center]'))btn.addEventListener('click',()=>{const form=btn.closest('form');if(!form)return;form.elements.centerAction.value=btn.dataset.center;const submit=form.querySelector('button[type="submit"]');if(submit)submit.click();else form.requestSubmit();});},rejectClose:false});
  if(!choice)return;
  const action=actions.find(a=>a[0]===choice);
@@ -338,6 +344,6 @@ async function commandCenter(email){
  }catch(e){ui.notifications.error('Command Center : '+e.message);}finally{centerBusy=false;}
 }
 
-Hooks.once('ready',()=>{if(!game.user.isGM)return;game.anarchyBridge={start,stop,studio,library,editorial,aiPublishing,publishingDashboard,multimedia,cinematic,audioStudio,diagnosticStudio,nativeEngine,actorStudio,commandCenter,status:()=>Boolean(token),diagnostic:()=>({version:'0.9.3',connected:Boolean(token),busy,failures,lastError,pendingReport:Boolean(pendingReport)})};console.info('Anarchy Bridge prêt. Macro: game.anarchyBridge.start()');});
+Hooks.once('ready',()=>{if(!game.user.isGM)return;game.anarchyBridge={start,stop,studio,library,editorial,aiPublishing,publishingDashboard,multimedia,cinematic,audioStudio,diagnosticStudio,nativeEngine,actorStudio,commandCenter,status:()=>Boolean(token),diagnostic:()=>({version:'0.9.3.1',connected:Boolean(token),busy,failures,lastError,pendingReport:Boolean(pendingReport)})};console.info('Anarchy Bridge prêt. Macro: game.anarchyBridge.start()');});
 
 Hooks.once('init',()=>{for(const [key,name] of [['url','URL Supabase'],['key','Clé publique Supabase']])game.settings.register('anarchy-bridge',key,{name,scope:'world',config:true,type:String,default:'',restricted:true});});
