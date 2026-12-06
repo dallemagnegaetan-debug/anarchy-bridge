@@ -238,7 +238,7 @@ function nativeCheck(input){
   if(kind==='Actor'&&Array.isArray(d.items))for(const item of d.items){if(item&&typeof item==='object')delete item._id;}
 
   const allowed=kind==='Actor'?['name','type','system','img','items','prototypeToken']:kind==='Item'?['name','type','system','img']:['name','width','height','background'];
-  for(const k of Object.keys(d))if(!allowed.includes(k))throw Error('v0.9.11 — champ document interdit : '+k);
+  for(const k of Object.keys(d))if(!allowed.includes(k))throw Error('v0.10.0 — champ document interdit : '+k);
   if(typeof d.name!=='string'||!d.name.trim()||d.name.length>150)throw Error('Nom invalide');
   d.name=d.name.trim();
   const key=kind+':'+d.name.toLowerCase();
@@ -248,7 +248,7 @@ function nativeCheck(input){
   if(kind!=='Scene'&&(!d.type||!types.includes(d.type)))throw Error('Type natif invalide : '+d.type);
   function safe(o,depth=0){if(depth>30)throw Error('Structure trop profonde');if(o&&typeof o==='object')for(const [k,v] of Object.entries(o)){if(['__proto__','constructor','prototype'].includes(k))throw Error('Champ réservé : '+k);safe(v,depth+1);}}
   safe(d);
-  if(d.items){if(!Array.isArray(d.items)||d.items.length>100)throw Error('Objets intégrés invalides');for(const item of d.items){for(const k of Object.keys(item))if(!['name','type','system','img'].includes(k))throw Error('v0.9.11 — champ objet intégré interdit : '+k);if(!nativeTypes('Item').includes(item.type)||typeof item.name!=='string'||!item.name.trim())throw Error('Objet intégré invalide');new CONFIG.Item.documentClass(structuredClone(item),{strict:true});}}
+  if(d.items){if(!Array.isArray(d.items)||d.items.length>100)throw Error('Objets intégrés invalides');for(const item of d.items){for(const k of Object.keys(item))if(!['name','type','system','img'].includes(k))throw Error('v0.10.0 — champ objet intégré interdit : '+k);if(!nativeTypes('Item').includes(item.type)||typeof item.name!=='string'||!item.name.trim())throw Error('Objet intégré invalide');new CONFIG.Item.documentClass(structuredClone(item),{strict:true});}}
   const doc=new C(structuredClone(d),{strict:true});doc.validate({strict:true});
   if(doc.invalid)throw Error('Validation native échouée : '+d.name);
   return {kind,data:d};
@@ -362,47 +362,52 @@ async function batchImport(){
  if(!game.user.isGM||batchBusy)return;batchBusy=true;
  const D=foundry.applications.api.DialogV2;
  try{
- const files=await D.prompt({window:{title:'Batch Import — PNJ'},content:'<p>Importer JSON et portraits de même nom (PNJ-001.json / PNJ-001.webp). Les doublons uniques du dossier cible reçoivent uniquement leur image.</p><input type="file" name="files" accept=".json,.zip,.png,.webp,.jpg,.jpeg" multiple required>',ok:{label:'Analyser',callback:(e,b)=>Array.from(b.form.elements.files.files)},rejectClose:false});
+ const files=await D.prompt({window:{title:'Universal Entity Import'},content:'<p>Exports natifs Actor ou Item, JSON/ZIP et images de même nom. Types disponibles : '+esc(nativeTypes('Actor').join(', '))+' / '+esc(nativeTypes('Item').join(', '))+'</p><input type="file" name="files" accept=".json,.zip,.png,.webp,.jpg,.jpeg" multiple required>',ok:{label:'Analyser',callback:(e,b)=>Array.from(b.form.elements.files.files)},rejectClose:false});
  if(!files?.length)return;
- const rows=[],images=new Map(),imageKeys=new Map();
+ const rows=[],images=new Map(),entries=[];
  const stem=n=>n.split('/').pop().replace(/\.[^.]+$/,'').toLowerCase();
- const entries=[];for(const f of files)entries.push(...await batchFiles(f));
- for(const entry of entries){if(entry.batchImage){const k=stem(entry.batchImage.name);if(images.has(k))throw Error('Image en double : '+k);images.set(k,entry.batchImage);}}
- for(const entry of entries){if(!entry.batchData)continue;const obj=entry.batchData;for(const a of (Array.isArray(obj)?obj:[obj])){const d=a.kind==='Actor'?a.data:a;rows.push(d);if(!Array.isArray(obj))imageKeys.set(d.name,stem(entry.batchName));}}
- const imageFor=a=>images.get(imageKeys.get(a.name)||'');
- const updates=[];
- if(!rows.length||rows.length>100)throw Error('Lot vide ou supérieur à 100 acteurs');
- const folders=['01 — Gangs et criminalité','02 — Sécurité et police','03 — Forces d’élite et militaires','04 — Civils et professionnels','05 — Bestiaire','06 — Esprits et entités astrales'];
- const hints=[...new Set(rows.map(a=>a?.flags?.world?.anarchyActorImport?.destination).filter(Boolean))];
- if(hints.length>1||hints.some(h=>!folders.includes(h)))throw Error('Destinations incompatibles');
- const defaultFolder=hints[0]||folders[0];
- const folderName=await D.prompt({window:{title:'Dossier de destination'},content:'<select name="destination">'+folders.map(f=>'<option value="'+esc(f)+'" '+(f===defaultFolder?'selected':'')+'>'+esc(f)+'</option>').join('')+'</select>',ok:{label:'Continuer',callback:(e,b)=>b.form.elements.destination.value},rejectClose:false});
+ for(const f of files)entries.push(...await batchFiles(f));
+ for(const e of entries)if(e.batchImage){const k=stem(e.batchImage.name);if(images.has(k))throw Error('Image en double : '+k);images.set(k,e.batchImage);}
+ for(const e of entries){if(!e.batchData)continue;const obj=e.batchData;for(const a of(Array.isArray(obj)?obj:[obj])){
+ const d=a?.kind?a.data:a;
+ if(!d||typeof d.name!=='string'||!d.name.trim()||!d.system)throw Error('Document invalide');
+ const candidates=['Actor','Item'].filter(k=>nativeTypes(k).includes(d.type));
+ const kind=a.kind||(Array.isArray(d.items)&&candidates.includes('Actor')?'Actor':candidates.length===1?candidates[0]:null);
+ if(!['Actor','Item'].includes(kind)||!candidates.includes(kind))throw Error('Type natif inconnu ou ambigu : '+d.name+' / '+d.type+' (préciser kind)');
+ rows.push({kind,d,file:Array.isArray(obj)?null:images.get(stem(e.batchName))});
+ }}
+ if(!rows.length||rows.length>100)throw Error('Lot vide ou supérieur à 100 documents');
+ const folders=['01 — Gangs et criminalité','02 — Sécurité et police','03 — Forces d’élite et militaires','04 — Civils et professionnels','05 — Bestiaire','06 — Esprits et entités astrales','07 — Véhicules','08 — Drones','09 — GLACE','10 — Serveurs','11 — Personnages joueurs'];
+ const hints=[...new Set(rows.map(({d})=>d.flags?.world?.anarchyActorImport?.destination).filter(Boolean))];
+ if(hints.length>1||hints.some(h=>!folders.includes(h)))throw Error('Destinations incompatibles : importer séparément');
+ const folderName=await D.prompt({window:{title:'Dossier de destination'},content:'<select name="destination">'+folders.map(f=>'<option value="'+esc(f)+'" '+(f===(hints[0]||folders[0])?'selected':'')+'>'+esc(f)+'</option>').join('')+'</select>',ok:{label:'Continuer',callback:(e,b)=>b.form.elements.destination.value},rejectClose:false});
  if(!folders.includes(folderName))return;
  const rootName='SRA2 — Adversaires du livre de base';
- const existing=new Set(game.actors.map(a=>a.name.trim().toLowerCase()));
- const pending=[],report=[];
- for(const a of rows){
- if(!a||typeof a.name!=='string'||!a.name.trim()||!nativeTypes('Actor').includes(a.type)||!a.system||!Array.isArray(a.items))throw Error('Export Actor invalide');
- const key=a.name.trim().toLowerCase();if(existing.has(key)){const matches=game.actors.filter(x=>x.name.trim().toLowerCase()===key&&x.folder?.name===folderName&&x.folder?.folder?.name===rootName);if(imageFor(a)&&matches.length===1)updates.push({actor:matches[0],file:imageFor(a)});else report.push([a.name,'Ignoré : doublon']);continue;}existing.add(key);
- const d=structuredClone(a);delete d._id;delete d._stats;delete d.folder;delete d.ownership;delete d.pack;
- for(const item of d.items){delete item._stats;delete item.folder;delete item.ownership;}
- const doc=new CONFIG.Actor.documentClass(structuredClone(d),{strict:true});doc.validate({strict:true});if(doc.invalid)throw Error('Validation : '+d.name);
- pending.push(d);
+ const collection=k=>k==='Actor'?game.actors:game.items;
+ const norm=n=>n.trim().toLowerCase();
+ const pending=[],updates=[],report=[],seen=new Set();
+ for(const {kind,d:original,file} of rows){
+ const key=kind+':'+original.type+':'+norm(original.name);
+ if(seen.has(key)){report.push([original.name,'Ignoré : doublon dans le lot']);continue;}seen.add(key);
+ const matches=collection(kind).filter(x=>x.type===original.type&&norm(x.name)===norm(original.name));
+ if(matches.length){const target=matches.filter(x=>x.folder?.name===folderName&&x.folder?.folder?.name===rootName);if(file&&target.length===1&&matches.length===1)updates.push({kind,doc:target[0],file});else report.push([original.name,'Ignoré : doublon']);continue;}
+ const d=structuredClone(original);for(const k of ['_id','_stats','folder','ownership','pack'])delete d[k];
+ if(kind==='Actor'){d.items??=[];if(!Array.isArray(d.items))throw Error('Objets intégrés invalides : '+d.name);for(const item of d.items)for(const k of ['_stats','folder','ownership'])delete item[k];}
+ const doc=new CONFIG[kind].documentClass(structuredClone(d),{strict:true});doc.validate({strict:true});if(doc.invalid)throw Error('Validation : '+d.name);
+ pending.push({kind,d,file});
  }
- if(!await D.confirm({window:{title:'Confirmer le lot'},content:'<p>'+pending.length+' créations, '+updates.length+' mises à jour portrait/token, '+report.length+' doublons ignorés.</p><ul>'+pending.map(a=>'<li>'+esc(a.name)+'</li>').join('')+'</ul><p>Dossier : '+esc(rootName+' / '+folderName)+'</p>',rejectClose:false}))return;
- for(const {actor,file} of updates){try{const media=await localImage(file);await actor.update({img:media.path,'prototypeToken.texture.src':media.path});report.push([actor.name,'Portrait et token actualisés']);}catch(e){report.push([actor.name,'Erreur image : '+e.message]);}}
- if(pending.length){
- let root=game.folders.find(f=>f.type==='Actor'&&!f.folder&&f.name===rootName);if(!root)root=await Folder.create({name:rootName,type:'Actor'});
- let folder=game.folders.find(f=>f.type==='Actor'&&f.folder?.id===root.id&&f.name===folderName);if(!folder)folder=await Folder.create({name:folderName,type:'Actor',folder:root.id});
- for(const d of pending){try{
- if(game.actors.some(a=>a.name.trim().toLowerCase()===d.name.trim().toLowerCase())){report.push([d.name,'Ignoré : doublon']);continue;}
- const file=imageFor(d);if(file){const media=await localImage(file);d.img=media.path;d.prototypeToken??={};d.prototypeToken.texture??={};d.prototypeToken.texture.src=media.path;}
- const actor=await CONFIG.Actor.documentClass.create({...d,folder:folder.id,ownership:{default:0}},{renderSheet:false});if(!actor)throw Error('Création refusée');
- report.push([d.name,'Créé — '+actor.items.size+'/'+d.items.length+' objets intégrés ; '+actor.id]);
+ if(!await D.confirm({window:{title:'Confirmer le lot'},content:'<p>'+pending.length+' créations, '+updates.length+' mises à jour image, '+report.length+' ignorés.</p><ul>'+pending.map(({kind,d})=>'<li>'+esc(kind+' / '+d.type+' / '+d.name)+'</li>').join('')+'</ul><p>'+esc(rootName+' / '+folderName)+'</p>',rejectClose:false}))return;
+ for(const {kind,doc,file} of updates){try{const media=await localImage(file);const patch={img:media.path};if(kind==='Actor')patch['prototypeToken.texture.src']=media.path;await doc.update(patch);report.push([doc.name,'Image actualisée']);}catch(e){report.push([doc.name,'Erreur image : '+e.message]);}}
+ for(const {kind,d,file} of pending){try{
+ if(collection(kind).some(x=>x.type===d.type&&norm(x.name)===norm(d.name))){report.push([d.name,'Ignoré : doublon']);continue;}
+ let root=game.folders.find(f=>f.type===kind&&!f.folder&&f.name===rootName);if(!root)root=await Folder.create({name:rootName,type:kind});
+ let folder=game.folders.find(f=>f.type===kind&&f.folder?.id===root.id&&f.name===folderName);if(!folder)folder=await Folder.create({name:folderName,type:kind,folder:root.id});
+ if(file){const media=await localImage(file);d.img=media.path;if(kind==='Actor'){d.prototypeToken??={};d.prototypeToken.texture??={};d.prototypeToken.texture.src=media.path;}}
+ const doc=await CONFIG[kind].documentClass.create({...d,folder:folder.id,ownership:{default:0}},{renderSheet:false});if(!doc)throw Error('Création refusée');
+ report.push([d.name,'Créé — '+kind+' / '+doc.type+' ; '+doc.id+(kind==='Actor'?' ; '+doc.items.size+'/'+d.items.length+' objets':'')]);
  }catch(e){report.push([d.name,'Erreur : '+e.message]);}}
- }
- await D.prompt({window:{title:'Rapport Batch Import'},content:'<ul>'+report.map(([n,s])=>'<li>'+esc(n)+' : '+esc(s)+'</li>').join('')+'</ul>',ok:{label:'Fermer',callback:()=>true},rejectClose:false});
- }catch(e){ui.notifications.error('Batch Import : '+e.message);}finally{batchBusy=false;}
+ await D.prompt({window:{title:'Rapport Universal Entity Import'},content:'<ul>'+report.map(([n,s])=>'<li>'+esc(n)+' : '+esc(s)+'</li>').join('')+'</ul>',ok:{label:'Fermer',callback:()=>true},rejectClose:false});
+ }catch(e){ui.notifications.error('Universal Entity Import : '+e.message);}finally{batchBusy=false;}
 }
 
 let centerBusy=false;
@@ -412,7 +417,7 @@ async function commandCenter(email){
  try{
  const actions=[['editorial','Studio éditorial','Créer et modifier les articles',editorial],['publishing','Direct Publishing','Composer et publier les brouillons',publishingDashboard],['ai','AI Publishing','Importer un dossier JSON',aiPublishing],['library','Bibliothèque','Consulter les médias',library],['studio','Media Studio','Importer les illustrations',studio],['multimedia','Multimedia Studio','Audio et vidéo',multimedia],['cinematic','Régie des communications','Appels aux joueurs',cinematic],['audio','Anarchy Audio Studio','Générer voix et effets ElevenLabs',audioStudio]];
  const tile=([id,title,desc])=>'<button type="button" data-center="'+id+'" style="display:flex;flex-direction:column;align-items:flex-start;padding:12px;min-height:70px;text-align:left"><strong>'+esc(title)+'</strong><small>'+esc(desc)+'</small></button>';
- const content='<p><strong>ANARCHY COMMAND CENTER // SHADOWNET</strong></p><p>Passerelle : '+(token?'Connectée':'Déconnectée')+(busy?' — traitement en cours':'')+' | Code v0.9.11</p><hr><h3>Production éditoriale</h3><div style="display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px">'+actions.slice(0,5).map(tile).join('')+'</div><h3>Immersion et communications</h3><div style="display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px">'+actions.slice(5).map(tile).join('')+'</div><h3>Création native</h3><div style="display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px">'+tile(['actor','Actor Studio','Créer et importer les personnages'])+tile(['batch','Batch Import','Importer les exports JSON ou ZIP'])+'</div><h3>Administration</h3><div style="display:flex;flex-wrap:wrap;gap:8px"><button type="button" data-center="connect">Connexion</button><button type="button" data-center="disconnect">Déconnexion</button><button type="button" data-center="diagnostic">Diagnostic Studio</button><button type="button" data-center="native">Native Data Engine</button><button type="button" data-center="settings">Paramètres</button></div><input type="hidden" name="centerAction" value="">';
+ const content='<p><strong>ANARCHY COMMAND CENTER // SHADOWNET</strong></p><p>Passerelle : '+(token?'Connectée':'Déconnectée')+(busy?' — traitement en cours':'')+' | Code v0.10.0</p><hr><h3>Production éditoriale</h3><div style="display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px">'+actions.slice(0,5).map(tile).join('')+'</div><h3>Immersion et communications</h3><div style="display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px">'+actions.slice(5).map(tile).join('')+'</div><h3>Création native</h3><div style="display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px">'+tile(['actor','Actor Studio','Créer et importer les personnages'])+tile(['batch','Batch Import','Importer les exports JSON ou ZIP'])+'</div><h3>Administration</h3><div style="display:flex;flex-wrap:wrap;gap:8px"><button type="button" data-center="connect">Connexion</button><button type="button" data-center="disconnect">Déconnexion</button><button type="button" data-center="diagnostic">Diagnostic Studio</button><button type="button" data-center="native">Native Data Engine</button><button type="button" data-center="settings">Paramètres</button></div><input type="hidden" name="centerAction" value="">';
  const choice=await foundry.applications.api.DialogV2.prompt({window:{title:'Anarchy Command Center'},position:{width:Math.min(780,window.innerWidth-40)},content,ok:{label:'Fermer',callback:(e,b)=>b.form.elements.centerAction.value},render:(event,dialog)=>{const root=dialog.element;for(const btn of root.querySelectorAll('[data-center]'))btn.addEventListener('click',()=>{const form=btn.closest('form');if(!form)return;form.elements.centerAction.value=btn.dataset.center;const submit=form.querySelector('button[type="submit"]');if(submit)submit.click();else form.requestSubmit();});},rejectClose:false});
  if(!choice)return;
  const action=actions.find(a=>a[0]===choice);
@@ -427,6 +432,6 @@ async function commandCenter(email){
  }catch(e){ui.notifications.error('Command Center : '+e.message);}finally{centerBusy=false;}
 }
 
-Hooks.once('ready',()=>{if(!game.user.isGM)return;game.anarchyBridge={start,stop,studio,library,editorial,aiPublishing,publishingDashboard,multimedia,cinematic,audioStudio,diagnosticStudio,nativeEngine,actorStudio,batchImport,commandCenter,status:()=>Boolean(token),diagnostic:()=>({version:'0.9.11',connected:Boolean(token),busy,failures,lastError,pendingReport:Boolean(pendingReport)})};console.info('Anarchy Bridge prêt. Macro: game.anarchyBridge.start()');});
+Hooks.once('ready',()=>{if(!game.user.isGM)return;game.anarchyBridge={start,stop,studio,library,editorial,aiPublishing,publishingDashboard,multimedia,cinematic,audioStudio,diagnosticStudio,nativeEngine,actorStudio,batchImport,commandCenter,status:()=>Boolean(token),diagnostic:()=>({version:'0.10.0',connected:Boolean(token),busy,failures,lastError,pendingReport:Boolean(pendingReport)})};console.info('Anarchy Bridge prêt. Macro: game.anarchyBridge.start()');});
 
 Hooks.once('init',()=>{for(const [key,name] of [['url','URL Supabase'],['key','Clé publique Supabase']])game.settings.register('anarchy-bridge',key,{name,scope:'world',config:true,type:String,default:'',restricted:true});});
